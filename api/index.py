@@ -82,12 +82,20 @@ class RequestPagamento(BaseModel):
     descricao: str | None = Field(default="Assinatura Sistema TCC")
     cartao: CartaoMock
 
+class DadosBanco(BaseModel):
+    codigo_banco: str
+    nome_banco: str
+    codigo_retorno: str
+    mensagem_retorno: str
+    nsu: str | None = None
+
 class ResponsePagamento(BaseModel):
     id_transacao: str
     status: str
     codigo_autorizacao: str | None
     mensagem: str
     data_processamento: str
+    dados_banco: DadosBanco | None = None
 
 class ResponseValidacaoCartao(BaseModel):
     numero_valido: bool
@@ -160,7 +168,14 @@ def processar_pagamento(payload: RequestPagamento):
                 "id_transacao": id_transacao,
                 "status": "RECUSADO",
                 "mensagem": "Transação não autorizada: Saldo insuficiente ou limite excedido.",
-                "data_processamento": data_atual
+                "data_processamento": data_atual,
+                "dados_banco": {
+                    "codigo_banco": "001",
+                    "nome_banco": "Banco Mock S.A.",
+                    "codigo_retorno": "51",
+                    "mensagem_retorno": "Saldo insuficiente",
+                    "nsu": None
+                }
             }
         )
         
@@ -172,7 +187,14 @@ def processar_pagamento(payload: RequestPagamento):
                 "id_transacao": id_transacao,
                 "status": "BLOQUEADO",
                 "mensagem": "Transação bloqueada pelo sistema antifraude.",
-                "data_processamento": data_atual
+                "data_processamento": data_atual,
+                "dados_banco": {
+                    "codigo_banco": "001",
+                    "nome_banco": "Banco Mock S.A.",
+                    "codigo_retorno": "57",
+                    "mensagem_retorno": "Transação não permitida ao portador",
+                    "nsu": None
+                }
             }
         )
 
@@ -184,7 +206,14 @@ def processar_pagamento(payload: RequestPagamento):
                 "id_transacao": id_transacao,
                 "status": "ERRO_PROCESSAMENTO",
                 "mensagem": "Sistema de pagamentos temporariamente indisponível.",
-                "data_processamento": data_atual
+                "data_processamento": data_atual,
+                "dados_banco": {
+                    "codigo_banco": "001",
+                    "nome_banco": "Banco Mock S.A.",
+                    "codigo_retorno": "99",
+                    "mensagem_retorno": "Sistema inoperante",
+                    "nsu": None
+                }
             }
         )
 
@@ -194,7 +223,14 @@ def processar_pagamento(payload: RequestPagamento):
         status="APROVADO",
         codigo_autorizacao=str(uuid.uuid4())[:8].upper(),
         mensagem="Pagamento processado e aprovado com sucesso.",
-        data_processamento=data_atual
+        data_processamento=data_atual,
+        dados_banco=DadosBanco(
+            codigo_banco="001",
+            nome_banco="Banco Mock S.A.",
+            codigo_retorno="00",
+            mensagem_retorno="Transação aprovada",
+            nsu=str(uuid.uuid4())[:12].upper()
+        )
     )
 
 @app.get("/api/pagamentos/{id_transacao}")
@@ -203,6 +239,13 @@ def consultar_status(id_transacao: str):
     return {
         "id_transacao": id_transacao,
         "status": "APROVADO", 
-        "mensagem": "Consulta realizada com sucesso."
+        "mensagem": "Consulta realizada com sucesso.",
+        "dados_banco": {
+            "codigo_banco": "001",
+            "nome_banco": "Banco Mock S.A.",
+            "codigo_retorno": "00",
+            "mensagem_retorno": "Transação aprovada",
+            "nsu": "123456789012"
+        }
     }
 
