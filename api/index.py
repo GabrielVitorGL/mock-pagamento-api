@@ -76,26 +76,39 @@ class CartaoMock(BaseModel):
     validade: str = Field(..., pattern=r"^(0[1-9]|1[0-2])\/?([0-9]{2}|[0-9]{4})$", description="MM/AA ou MM/AAAA")
     cvv: str = Field(..., min_length=3, max_length=4)
 
-class RequestPagamento(BaseModel):
-    valor: float = Field(..., gt=0, description="Valor da transação")
-    moeda: str = Field(default="BRL")
-    descricao: str | None = Field(default="Assinatura Sistema TCC")
-    cartao: CartaoMock
+class CartaoRequest(BaseModel):
+    numero_cartao: str
+    titular: str
+    mes_expiracao: int
+    ano_expiracao: int
+    cvv: str
+    bandeira: str
+    tipo: str
 
-class DadosBanco(BaseModel):
-    codigo_banco: str
-    nome_banco: str
+class RequestPagamento(BaseModel):
+    valor_cobranca: float = Field(..., gt=0, description="Valor da transação")
+    cartao: CartaoRequest
+
+class DadosCartaoSalvar(BaseModel):
+    gateway_token: str
+    titular: str
+    ultimos_digitos: str
+    bandeira: str
+    mes_expiracao: int
+    ano_expiracao: int
+    tipo: str
+
+class DadosFaturaSalvar(BaseModel):
+    status_pagamento: str
     codigo_retorno: str
-    mensagem_retorno: str
-    nsu: str | None = None
+    metodo_retorno: str
+    rmegu: str
 
 class ResponsePagamento(BaseModel):
-    id_transacao: str
-    status: str
-    codigo_autorizacao: str | None
+    sucesso: bool
     mensagem: str
-    data_processamento: str
-    dados_banco: DadosBanco | None = None
+    dados_cartao_para_salvar: DadosCartaoSalvar | None = None
+    dados_fatura_para_salvar: DadosFaturaSalvar | None = None
 
 class ResponseValidacaoCartao(BaseModel):
     numero_valido: bool
@@ -153,28 +166,34 @@ def consultar_bandeira(bin_cartao: str):
 
 @app.post("/api/pagamentos/processar", response_model=ResponsePagamento, status_code=status.HTTP_201_CREATED)
 def processar_pagamento(payload: RequestPagamento):
-    # Gera um ID único para simular o retorno do gateway
-    id_transacao = str(uuid.uuid4())
-    data_atual = datetime.now(timezone.utc).isoformat()
+    gateway_token = f"tok_mock_{uuid.uuid4().hex[:10]}"
     
-    numero_cartao = payload.cartao.numero
+    numero_cartao = payload.cartao.numero_cartao
     cvv = payload.cartao.cvv
+    ultimos_digitos = numero_cartao[-4:]
+    
+    dados_cartao = DadosCartaoSalvar(
+        gateway_token=gateway_token,
+        titular=payload.cartao.titular,
+        ultimos_digitos=ultimos_digitos,
+        bandeira=payload.cartao.bandeira,
+        mes_expiracao=payload.cartao.mes_expiracao,
+        ano_expiracao=payload.cartao.ano_expiracao,
+        tipo=payload.cartao.tipo
+    )
 
     # 1. Simulação: Cartão Recusado (final 0000)
     if numero_cartao.endswith("0000"):
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail={
-                "id_transacao": id_transacao,
-                "status": "RECUSADO",
+                "sucesso": False,
                 "mensagem": "Transação não autorizada: Saldo insuficiente ou limite excedido.",
-                "data_processamento": data_atual,
-                "dados_banco": {
-                    "codigo_banco": "001",
-                    "nome_banco": "Banco Mock S.A.",
+                "dados_fatura_para_salvar": {
+                    "status_pagamento": "RECUSADO",
                     "codigo_retorno": "51",
-                    "mensagem_retorno": "Saldo insuficiente",
-                    "nsu": None
+                    "metodo_retorno": "API_MOCKADA",
+                    "rmegu": str(uuid.uuid4().int)[:9]
                 }
             }
         )
@@ -184,16 +203,13 @@ def processar_pagamento(payload: RequestPagamento):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
-                "id_transacao": id_transacao,
-                "status": "BLOQUEADO",
+                "sucesso": False,
                 "mensagem": "Transação bloqueada pelo sistema antifraude.",
-                "data_processamento": data_atual,
-                "dados_banco": {
-                    "codigo_banco": "001",
-                    "nome_banco": "Banco Mock S.A.",
+                "dados_fatura_para_salvar": {
+                    "status_pagamento": "BLOQUEADO",
                     "codigo_retorno": "57",
-                    "mensagem_retorno": "Transação não permitida ao portador",
-                    "nsu": None
+                    "metodo_retorno": "API_MOCKADA",
+                    "rmegu": str(uuid.uuid4().int)[:9]
                 }
             }
         )
@@ -203,49 +219,42 @@ def processar_pagamento(payload: RequestPagamento):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
-                "id_transacao": id_transacao,
-                "status": "ERRO_PROCESSAMENTO",
+                "sucesso": False,
                 "mensagem": "Sistema de pagamentos temporariamente indisponível.",
-                "data_processamento": data_atual,
-                "dados_banco": {
-                    "codigo_banco": "001",
-                    "nome_banco": "Banco Mock S.A.",
+                "dados_fatura_para_salvar": {
+                    "status_pagamento": "ERRO",
                     "codigo_retorno": "99",
-                    "mensagem_retorno": "Sistema inoperante",
-                    "nsu": None
+                    "metodo_retorno": "API_MOCKADA",
+                    "rmegu": str(uuid.uuid4().int)[:9]
                 }
             }
         )
 
     # 4. Simulação: Pagamento Aprovado (Qualquer outro cenário)
     return ResponsePagamento(
-        id_transacao=id_transacao,
-        status="APROVADO",
-        codigo_autorizacao=str(uuid.uuid4())[:8].upper(),
-        mensagem="Pagamento processado e aprovado com sucesso.",
-        data_processamento=data_atual,
-        dados_banco=DadosBanco(
-            codigo_banco="001",
-            nome_banco="Banco Mock S.A.",
+        sucesso=True,
+        mensagem="Pagamento processado e cartão salvo com sucesso.",
+        dados_cartao_para_salvar=dados_cartao,
+        dados_fatura_para_salvar=DadosFaturaSalvar(
+            status_pagamento="PAGO",
             codigo_retorno="00",
-            mensagem_retorno="Transação aprovada",
-            nsu=str(uuid.uuid4())[:12].upper()
+            metodo_retorno="API_MOCKADA",
+            rmegu=str(uuid.uuid4().int)[:9]
         )
     )
 
-@app.get("/api/pagamentos/{id_transacao}")
-def consultar_status(id_transacao: str):
+@app.get("/api/pagamentos/{gateway_token}")
+def consultar_status(gateway_token: str):
     # Endpoint bônus para simular um webhook ou consulta de status
     return {
-        "id_transacao": id_transacao,
-        "status": "APROVADO", 
+        "gateway_token": gateway_token,
+        "sucesso": True, 
         "mensagem": "Consulta realizada com sucesso.",
-        "dados_banco": {
-            "codigo_banco": "001",
-            "nome_banco": "Banco Mock S.A.",
+        "dados_fatura_para_salvar": {
+            "status_pagamento": "PAGO",
             "codigo_retorno": "00",
-            "mensagem_retorno": "Transação aprovada",
-            "nsu": "123456789012"
+            "metodo_retorno": "API_MOCKADA",
+            "rmegu": "123456789"
         }
     }
 
